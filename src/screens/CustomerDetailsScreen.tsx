@@ -15,6 +15,7 @@ import {
   useNavigation,
   useRoute,
   NavigationProp,
+  useFocusEffect,
 } from '@react-navigation/native';
 import { useTheme } from '../theme';
 import BackButton from '../components/BackButton';
@@ -25,6 +26,7 @@ import {
   getCustomerById,
   getTransactionsForCustomer,
   addCustomerTransaction,
+  subscribeToDbChanges,
   CustomerRecord,
   CustomerTransactionRecord,
 } from '../services/sqlite/kiranaDb';
@@ -309,7 +311,7 @@ const CustomerDetailsScreen: React.FC = () => {
     }
   };
 
-  const loadData = async () => {
+  const loadData = React.useCallback(async () => {
     if (!customerId) {
       return;
     }
@@ -320,11 +322,25 @@ const CustomerDetailsScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [customerId]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadData();
+    }, [loadData]),
+  );
 
   useEffect(() => {
-    loadData();
-  }, [customerId]);
+    const unsubscribe = subscribeToDbChanges(() => {
+      void loadData();
+    });
+
+    return unsubscribe;
+  }, [loadData]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
 
   const openTransactionModal = (type: 'Udhaar' | 'Payment') => {
     setTransactionType(type);

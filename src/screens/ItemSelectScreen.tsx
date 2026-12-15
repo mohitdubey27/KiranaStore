@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,14 +8,21 @@ import {
   FlatList,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+} from '@react-navigation/native';
 import { useTheme } from '../theme';
 import { useTranslation } from '../i18n/LanguageContext';
-import { inventoryItems } from '../data/inventoryItems';
 import GetItemIcon from '../utils/getItemIcon';
-import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RootStackParamList } from '../types/navigation';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import BackButton from '../components/BackButton';
+import {
+  getInventoryItems,
+  type InventoryItemRecord,
+} from '../services/sqlite';
 
 const ItemSelectScreen: React.FC = () => {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -65,20 +72,36 @@ const ItemSelectScreen: React.FC = () => {
     [theme],
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [inventoryItems, setInventoryItems] = useState<InventoryItemRecord[]>(
+    [],
+  );
   const selectedId = route.params?.selectedId as string | undefined;
   const onSelect = route.params?.onSelect as ((id: string) => void) | undefined;
+
+  const loadInventoryItems = useCallback(async () => {
+    try {
+      const items = await getInventoryItems();
+      setInventoryItems(items);
+    } catch (error) {
+      console.error(
+        '[ItemSelectScreen] Failed to load inventory items:',
+        error,
+      );
+      setInventoryItems([]);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadInventoryItems();
+    }, [loadInventoryItems]),
+  );
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return inventoryItems;
-    return inventoryItems.filter(item => {
-      return (
-        item.nameEn.toLowerCase().includes(q) ||
-        item.nameHi.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-      );
-    });
-  }, [searchQuery]);
+    return inventoryItems.filter(item => item.name.toLowerCase().includes(q));
+  }, [searchQuery, inventoryItems]);
 
   const handleSelect = (id: string) => {
     if (onSelect) {
@@ -119,13 +142,13 @@ const ItemSelectScreen: React.FC = () => {
               onPress={() => handleSelect(item.id)}
             >
               <View style={styles.iconWrap}>
-                <GetItemIcon name={item.nameEn} />
+                <GetItemIcon name={item.name} />
               </View>
               <View style={styles.itemDetails}>
-                <Text style={styles.listText}>{item.nameEn}</Text>
+                <Text style={styles.listText}>{item.name}</Text>
                 <Text style={styles.listMeta}>
-                  {item.pricePerUnit
-                    ? `₹${item.pricePerUnit}/${item.priceUnit}`
+                  {item.sellingPrice != null
+                    ? `₹${item.sellingPrice}/${item.unit || 'pcs'}`
                     : item.category}
                 </Text>
               </View>

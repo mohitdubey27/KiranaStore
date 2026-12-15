@@ -77,13 +77,11 @@ const InventoryScreen: React.FC = () => {
       })
       .filter(item => {
         if (!q) return true;
-        const name = language === 'hindi' ? item.nameHi : item.nameEn;
-        return name.toLowerCase().includes(q);
+        return item.name.toLowerCase().includes(q);
       });
-  }, [filter, items, language, query]);
+  }, [filter, items, query]);
 
-  const getName = (item: InventoryItem) =>
-    language === 'hindi' ? item.nameHi : item.nameEn;
+  const getName = (item: InventoryItem) => item.name;
 
   const getBadge = (item: InventoryItem) => {
     if (item.quantity === 0) {

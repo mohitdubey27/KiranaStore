@@ -18,9 +18,10 @@ import { useTheme } from '../theme';
 import { useTranslation } from '../i18n/LanguageContext';
 import Loader from '../components/Loader';
 import {
-  getInventoryItems,
-  type InventoryItemRecord,
-} from '../services/sqlite';
+  kiranaStoreItemsBilingual,
+  splitBilingualDisplayName,
+  type KiranaStoreItemBilingual,
+} from '../data/kiranaStoreItemsBilingual';
 
 type ItemNameSelectRouteParams = {
   selectedItemId?: string;
@@ -104,13 +105,13 @@ const ItemNameSelectScreen: React.FC = () => {
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [items, setItems] = useState<InventoryItemRecord[]>([]);
+  const [items, setItems] = useState<KiranaStoreItemBilingual[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(() => {
     setLoading(true);
     try {
-      setItems(await getInventoryItems());
+      setItems(kiranaStoreItemsBilingual);
     } finally {
       setLoading(false);
     }
@@ -131,9 +132,9 @@ const ItemNameSelectScreen: React.FC = () => {
     if (!q) return items;
 
     return items.filter(item => {
+      const { hindi, english } = splitBilingualDisplayName(item.displayName);
       return (
-        item.nameHi.toLowerCase().includes(q) ||
-        item.nameEn.toLowerCase().includes(q)
+        hindi.toLowerCase().includes(q) || english.toLowerCase().includes(q)
       );
     });
   }, [items, searchQuery]);
@@ -148,8 +149,9 @@ const ItemNameSelectScreen: React.FC = () => {
     navigation.goBack();
   };
 
-  const getDisplayText = (item: InventoryItemRecord) => {
-    return language === 'hindi' ? item.nameHi : item.nameEn;
+  const getDisplayText = (item: KiranaStoreItemBilingual) => {
+    const { hindi, english } = splitBilingualDisplayName(item.displayName);
+    return language === 'hindi' ? hindi : english;
   };
 
   return (
@@ -196,9 +198,7 @@ const ItemNameSelectScreen: React.FC = () => {
                 >
                   <View style={styles.itemDetails}>
                     <Text style={styles.listText}>{getDisplayText(item)}</Text>
-                    <Text style={styles.listMeta}>
-                      {language === 'hindi' ? item.nameEn : item.nameHi}
-                    </Text>
+                    <Text style={styles.listMeta}>{item.displayName}</Text>
                   </View>
 
                   {isSelected ? (

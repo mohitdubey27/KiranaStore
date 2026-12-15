@@ -26,7 +26,17 @@ export type RootStackParamList = {
       }
     | undefined;
 
-  AddBillItem: { initialItemId?: string } | undefined;
+  AddBillItem:
+    | {
+        initialItemId?: string;
+        onGoBack?: (draft: {
+          itemId: string;
+          qty: number;
+          unit: string;
+          pricePerUnit: number;
+        }) => void;
+      }
+    | undefined;
 
   Cart: undefined;
   Checkout: undefined;

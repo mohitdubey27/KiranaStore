@@ -21,11 +21,16 @@ import StatCard from '../components/StatCard';
 import QuickActionButton from '../components/QuickActionButton';
 import TopSellingItem from '../components/TopSellingItem';
 import Loader from '../components/Loader';
-import { NavigationProp, useNavigation } from '@react-navigation/native';
+import {
+  NavigationProp,
+  useFocusEffect,
+  useNavigation,
+} from '@react-navigation/native';
 import { RootStackParamList } from '../types/navigation';
 import {
   getHomeStats,
   getTopSellingItems,
+  subscribeToDbChanges,
   type HomeStats,
   type TopSellingItem as TopSellingItemType,
 } from '../services/sqlite/kiranaDb';
@@ -47,7 +52,7 @@ const HomeScreen: React.FC = () => {
     TopSellingItemType[]
   >([]);
 
-  const loadData = async () => {
+  const loadData = React.useCallback(async () => {
     try {
       setLoading(true);
       const [homeStats, topItems] = await Promise.all([
@@ -61,11 +66,25 @@ const HomeScreen: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadData();
+    }, [loadData]),
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeToDbChanges(() => {
+      void loadData();
+    });
+
+    return unsubscribe;
+  }, [loadData]);
 
   const styles = React.useMemo(
     () =>

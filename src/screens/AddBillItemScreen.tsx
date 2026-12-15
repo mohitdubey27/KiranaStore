@@ -42,6 +42,7 @@ const getBrandText = (
 
 type AddBillItemRouteParams = {
   initialItemId?: string;
+  onGoBack?: (draft: BillItemDraft) => void;
 };
 
 type BillItemDraft = {
@@ -183,9 +184,7 @@ const AddBillItemScreen: React.FC = () => {
   const pricePerUnit = selectedItem?.sellingPrice ?? 0;
   const unit = selectedItem?.unit ?? '';
   const shouldShowBrandField =
-    !!selectedItem &&
-    (isBrandApplicableForItem(selectedItem.nameHi) ||
-      isBrandApplicableForItem(selectedItem.nameEn));
+    !!selectedItem && isBrandApplicableForItem(selectedItem.name);
 
   const qty = useMemo(() => {
     const n = parseFloat(qtyText.replace(/,/g, ''));
@@ -253,7 +252,7 @@ const AddBillItemScreen: React.FC = () => {
         <TouchableOpacity style={styles.input} onPress={goSelectItem}>
           <Text style={styles.valueText} numberOfLines={1}>
             {selectedItem
-              ? `${selectedItem.nameHi} (${selectedItem.nameEn})`
+              ? selectedItem.name
               : t('selectItem') || 'Select item'}
           </Text>
         </TouchableOpacity>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   SafeAreaView,
   View,
@@ -11,6 +11,11 @@ import { useTranslation } from '../i18n/LanguageContext';
 import type { TranslationKey } from '../i18n/strings';
 import { useTheme } from '../theme';
 import { CalendarDays } from 'lucide-react-native';
+import {
+  getReportOverview,
+  type ReportPeriod,
+  type TopSellingItem,
+} from '../services/sqlite/kiranaDb';
 
 type ReportStat = {
   id: string;
@@ -21,38 +26,63 @@ type ReportStat = {
   accent: string;
 };
 
-const periods: TranslationKey[] = [
-  'today',
-  'sevenDays',
-  'thirtyDays',
-  'custom',
-];
-
-const topProducts = [
-  { id: '1', name: 'Sugar', value: '350 kg' },
-  { id: '2', name: 'Tea powder', value: '220 pack' },
-  { id: '3', name: 'Mustard Oil', value: '180 L' },
-];
+const periods: ReportPeriod[] = ['today', 'sevenDays', 'thirtyDays', 'custom'];
 
 const ReportScreen: React.FC = () => {
   const { t } = useTranslation();
   const [selectedPeriod, setSelectedPeriod] =
-    useState<TranslationKey>('thirtyDays');
+    useState<ReportPeriod>('thirtyDays');
+  const [reportOverview, setReportOverview] = useState({
+    totalSales: 0,
+    totalProfit: 0,
+    topSelling: [] as TopSellingItem[],
+  });
+  const [isLoading, setIsLoading] = useState(true);
   const theme = useTheme();
+
+  useEffect(() => {
+    let active = true;
+
+    const loadReport = async () => {
+      try {
+        setIsLoading(true);
+        const overview = await getReportOverview(selectedPeriod, 5);
+        if (!active) {
+          return;
+        }
+        setReportOverview(overview);
+      } catch (error) {
+        console.error('[ReportScreen] loadReport error:', error);
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    loadReport();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedPeriod]);
+
+  const formatCurrency = (amount: number): string =>
+    `₹${amount.toLocaleString('en-IN')}`;
 
   const stats: ReportStat[] = [
     {
       id: '1',
       label: 'totalSales',
-      value: '₹1,25,430',
-      subFallback: '+18%',
+      value: formatCurrency(reportOverview.totalSales),
+      subFallback: isLoading ? 'Loading...' : 'Live data',
       accent: theme.colors.primary,
     },
     {
       id: '2',
       label: 'totalProfit',
-      value: '₹28,450',
-      subFallback: '+15%',
+      value: formatCurrency(reportOverview.totalProfit),
+      subFallback: isLoading ? 'Loading...' : 'DB updated',
       accent: theme.colors.primary,
     },
   ];
@@ -323,18 +353,34 @@ const ReportScreen: React.FC = () => {
           </View>
 
           <View style={styles.productList}>
-            {topProducts.map(item => (
-              <View key={item.id} style={styles.productRow}>
-                <View style={styles.productIndex}>
-                  <Text style={styles.productIndexText}>{item.id}</Text>
+            {reportOverview.topSelling.length > 0 ? (
+              reportOverview.topSelling.map(item => (
+                <View
+                  key={`${item.rank}-${item.name}`}
+                  style={styles.productRow}
+                >
+                  <View style={styles.productIndex}>
+                    <Text style={styles.productIndexText}>{item.rank}</Text>
+                  </View>
+                  <View style={styles.productInfo}>
+                    <Text style={styles.productName}>{item.name}</Text>
+                    <Text style={styles.productValue}>{item.quantity}</Text>
+                  </View>
+                  <Text style={styles.productRank}>#{item.rank}</Text>
                 </View>
-                <View style={styles.productInfo}>
-                  <Text style={styles.productName}>{item.name}</Text>
-                  <Text style={styles.productValue}>{item.value}</Text>
-                </View>
-                <Text style={styles.productRank}>#{item.id}</Text>
-              </View>
-            ))}
+              ))
+            ) : (
+              <Text
+                style={{
+                  color: theme.colors.textMuted,
+                  textAlign: 'center',
+                  paddingVertical: 16,
+                  fontSize: 14,
+                }}
+              >
+                {t('noItemsFound') || 'No sales found for this period'}
+              </Text>
+            )}
           </View>
         </View>
       </ScrollView>

@@ -47,6 +47,21 @@ import {
 SQLite.enablePromise(true);
 
 let db: any | null = null;
+const dbChangeListeners = new Set<() => void>();
+
+export const subscribeToDbChanges = (listener: () => void) => {
+  dbChangeListeners.add(listener);
+
+  return () => {
+    dbChangeListeners.delete(listener);
+  };
+};
+
+export const notifyDbChanged = () => {
+  dbChangeListeners.forEach(listener => {
+    listener();
+  });
+};
 
 const createTables = async (database: any) => {
   try {
@@ -262,6 +277,7 @@ export const saveLogin = async (payload: {
       );
     });
     console.log('[saveLogin] Transaction completed successfully');
+    notifyDbChanged();
   } catch (error) {
     console.error('[saveLogin] Transaction failed:', error);
     throw error;
@@ -285,6 +301,7 @@ export const clearLogin = async (): Promise<void> => {
       );
     });
     console.log('[clearLogin] Transaction completed successfully');
+    notifyDbChanged();
   } catch (error) {
     console.error('[clearLogin] Transaction failed:', error);
     throw error;
@@ -374,6 +391,7 @@ export const createCustomer = async (payload: {
       );
     });
 
+    notifyDbChanged();
     return String(insertId);
   } catch (error) {
     console.error('[createCustomer] error:', error);
@@ -519,6 +537,7 @@ export const addCustomerTransaction = async (
       );
     });
 
+    notifyDbChanged();
     return String(insertId);
   } catch (error) {
     console.error('[addCustomerTransaction] error:', error);
@@ -536,6 +555,7 @@ export const deleteCustomerTransaction = async (
       `DELETE FROM ${TABLE_CUSTOMER_TRANSACTIONS} WHERE ${COL_ID} = ?;`,
       [transactionId],
     );
+    notifyDbChanged();
   } catch (error) {
     console.error('[deleteCustomerTransaction] error:', error);
     throw error;
@@ -591,6 +611,7 @@ export const updateCustomer = async (
       )} WHERE ${COL_ID} = ?;`,
       params,
     );
+    notifyDbChanged();
   } catch (error) {
     console.error('[updateCustomer] error:', error);
     throw error;
@@ -605,6 +626,7 @@ export const deleteCustomer = async (customerId: string): Promise<void> => {
       `DELETE FROM ${TABLE_CUSTOMERS} WHERE ${COL_ID} = ?;`,
       [customerId],
     );
+    notifyDbChanged();
   } catch (error) {
     console.error('[deleteCustomer] error:', error);
     throw error;
@@ -654,8 +676,7 @@ export const getLogin = async (): Promise<{
 
 export type InventoryItemRecord = {
   id: string;
-  nameEn: string;
-  nameHi: string;
+  name: string;
   quantity: number;
   unit: string;
   category: string;
@@ -666,20 +687,31 @@ export type InventoryItemRecord = {
   updatedAt: string | null;
 };
 
-const mapInventoryRow = (row: any): InventoryItemRecord => ({
-  id: String(row.id),
-  nameEn: row.name_en,
-  nameHi: row.name_hi,
-  quantity: Number(row.quantity) || 0,
-  unit: row.unit,
-  category: row.category,
-  purchasePrice: row.purchase_price != null ? Number(row.purchase_price) : null,
-  sellingPrice: row.selling_price != null ? Number(row.selling_price) : null,
-  minStockAlert:
-    row.min_stock_alert != null ? Number(row.min_stock_alert) : null,
-  totalSold: Number(row.total_sold) || 0,
-  updatedAt: row.updated_at,
-});
+const mapInventoryRow = (row: any): InventoryItemRecord => {
+  const nameHi = (row.name_hi ?? '').toString().trim();
+  const nameEn = (row.name_en ?? '').toString().trim();
+  const combinedName =
+    row.name && String(row.name).trim()
+      ? String(row.name).trim()
+      : nameHi && nameEn
+      ? `${nameHi} (${nameEn})`
+      : nameHi || nameEn || '';
+
+  return {
+    id: String(row.id),
+    name: combinedName,
+    quantity: Number(row.quantity) || 0,
+    unit: row.unit,
+    category: row.category,
+    purchasePrice:
+      row.purchase_price != null ? Number(row.purchase_price) : null,
+    sellingPrice: row.selling_price != null ? Number(row.selling_price) : null,
+    minStockAlert:
+      row.min_stock_alert != null ? Number(row.min_stock_alert) : null,
+    totalSold: Number(row.total_sold) || 0,
+    updatedAt: row.updated_at,
+  };
+};
 
 export type HomeStats = {
   totalSales: number;
@@ -690,6 +722,36 @@ export type HomeStats = {
 };
 
 const LOW_STOCK_THRESHOLD = 5;
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+
+export type ReportPeriod = 'today' | 'sevenDays' | 'thirtyDays' | 'custom';
+
+const getReportDateRange = (
+  period: ReportPeriod,
+): { start: number; end: number } => {
+  const now = Date.now();
+
+  switch (period) {
+    case 'today': {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      return { start: startOfDay.getTime(), end: now };
+    }
+    case 'sevenDays':
+      return {
+        start: now - 6 * DAY_IN_MS,
+        end: now,
+      };
+    case 'thirtyDays':
+      return {
+        start: now - 29 * DAY_IN_MS,
+        end: now,
+      };
+    case 'custom':
+    default:
+      return { start: 0, end: now };
+  }
+};
 
 /**
  * Aggregate all stats needed by the HomeScreen.
@@ -753,26 +815,94 @@ export type TopSellingItem = {
   quantity: string;
 };
 
+export type ReportOverview = {
+  totalSales: number;
+  totalProfit: number;
+  topSelling: TopSellingItem[];
+};
+
+export const getReportOverview = async (
+  period: ReportPeriod,
+  limit: number = 5,
+): Promise<ReportOverview> => {
+  const database = await getDb();
+  const { start, end } = getReportDateRange(period);
+
+  try {
+    const [salesResult] = await database.executeSql(
+      `SELECT COALESCE(SUM(${COL_BILL_TOTAL}), 0) as total FROM ${TABLE_BILLS} WHERE ${COL_BILL_DATE} >= ? AND ${COL_BILL_DATE} <= ?;`,
+      [start, end],
+    );
+    const totalSales = Number((salesResult as any).rows?.item(0)?.total) || 0;
+
+    const [profitResult] = await database.executeSql(
+      `SELECT COALESCE(SUM(
+        CASE WHEN ${TABLE_INVENTORY_ITEMS}.${COL_PURCHASE_PRICE} IS NOT NULL THEN
+          (${TABLE_BILL_ITEMS}.${COL_LINE_TOTAL} - (${TABLE_BILL_ITEMS}.${COL_QTY} * ${TABLE_INVENTORY_ITEMS}.${COL_PURCHASE_PRICE}))
+        ELSE 0 END
+      ), 0) as total
+      FROM ${TABLE_BILL_ITEMS}
+      INNER JOIN ${TABLE_BILLS} ON ${TABLE_BILLS}.${COL_ID} = ${TABLE_BILL_ITEMS}.${COL_BILL_ID}
+      LEFT JOIN ${TABLE_INVENTORY_ITEMS} ON ${TABLE_INVENTORY_ITEMS}.${COL_ID} = ${TABLE_BILL_ITEMS}.${COL_ITEM_ID}
+      WHERE ${TABLE_BILLS}.${COL_BILL_DATE} >= ? AND ${TABLE_BILLS}.${COL_BILL_DATE} <= ?;`,
+      [start, end],
+    );
+    const totalProfit = Number((profitResult as any).rows?.item(0)?.total) || 0;
+
+    const topSelling = await getTopSellingItems(limit, period);
+
+    return {
+      totalSales,
+      totalProfit,
+      topSelling,
+    };
+  } catch (error) {
+    console.error('[getReportOverview] error:', error);
+    return {
+      totalSales: 0,
+      totalProfit: 0,
+      topSelling: [],
+    };
+  }
+};
+
 /**
- * Get top selling items sorted by totalSold descending.
+ * Get top selling items sorted by quantity sold descending.
  */
 export const getTopSellingItems = async (
   limit: number = 5,
+  period: ReportPeriod = 'custom',
 ): Promise<TopSellingItem[]> => {
   const database = await getDb();
+  const { start, end } = getReportDateRange(period);
 
   try {
-    const [result] = await database.executeSql(
-      `SELECT ${COL_NAME_EN}, ${COL_NAME_HI}, ${COL_TOTAL_SOLD}, ${COL_UNIT} FROM ${TABLE_INVENTORY_ITEMS} WHERE ${COL_TOTAL_SOLD} > 0 ORDER BY ${COL_TOTAL_SOLD} DESC LIMIT ?;`,
-      [limit],
-    );
+    const isCustomPeriod = period === 'custom';
+    const query = isCustomPeriod
+      ? `SELECT ii.${COL_NAME_EN}, ii.${COL_NAME_HI}, ii.${COL_UNIT}, COALESCE(SUM(bi.${COL_QTY}), 0) as sold_qty
+         FROM ${TABLE_BILL_ITEMS} bi
+         INNER JOIN ${TABLE_INVENTORY_ITEMS} ii ON ii.${COL_ID} = bi.${COL_ITEM_ID}
+         GROUP BY bi.${COL_ITEM_ID}
+         ORDER BY sold_qty DESC
+         LIMIT ?;`
+      : `SELECT ii.${COL_NAME_EN}, ii.${COL_NAME_HI}, ii.${COL_UNIT}, COALESCE(SUM(bi.${COL_QTY}), 0) as sold_qty
+         FROM ${TABLE_BILL_ITEMS} bi
+         INNER JOIN ${TABLE_BILLS} b ON b.${COL_ID} = bi.${COL_BILL_ID}
+         INNER JOIN ${TABLE_INVENTORY_ITEMS} ii ON ii.${COL_ID} = bi.${COL_ITEM_ID}
+         WHERE b.${COL_BILL_DATE} >= ? AND b.${COL_BILL_DATE} <= ?
+         GROUP BY bi.${COL_ITEM_ID}
+         ORDER BY sold_qty DESC
+         LIMIT ?;`;
 
+    const params = isCustomPeriod ? [limit] : [start, end, limit];
+
+    const [result] = await database.executeSql(query, params);
     const rows = (result as any).rows;
     const items: TopSellingItem[] = [];
 
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows.item(i);
-      const sold = Number(row.total_sold) || 0;
+      const sold = Number(row.sold_qty) || 0;
       const unit = row.unit || '';
       items.push({
         rank: i + 1,
@@ -791,9 +921,29 @@ export const getTopSellingItems = async (
 /**
  * Get all inventory items (for screens that need the full list from DB).
  */
+const normalizeInventoryNameVariants = (name: string): string[] => {
+  const trimmed = name?.trim() || '';
+  if (!trimmed) {
+    return [];
+  }
+
+  const deduped = new Set<string>();
+  const normalized = trimmed.toLowerCase();
+  deduped.add(normalized);
+
+  const match = trimmed.match(/^(.+?)\s*\((.+?)\)\s*$/);
+  if (match) {
+    const hindi = match[1]?.trim().toLowerCase() || '';
+    const english = match[2]?.trim().toLowerCase() || '';
+    if (hindi) deduped.add(hindi);
+    if (english) deduped.add(english);
+  }
+
+  return Array.from(deduped).filter(Boolean);
+};
+
 export const createInventoryItem = async (payload: {
-  nameEn: string;
-  nameHi: string;
+  name: string;
   quantity?: number;
   unit?: string;
   category?: string;
@@ -804,11 +954,34 @@ export const createInventoryItem = async (payload: {
   updatedAt?: string | null;
 }): Promise<string> => {
   const database = await getDb();
-  const normalizedNameEn = payload.nameEn?.trim() || '';
-  const normalizedNameHi = payload.nameHi?.trim() || '';
+  const normalizedName = payload.name?.trim() || '';
+  const { hindi: normalizedNameHi, english: normalizedNameEn } =
+    normalizedName.match(/^(.*)\((.*)\)\s*$/)
+      ? {
+          hindi: normalizedName.match(/^(.*)\((.*)\)\s*$/)![1].trim(),
+          english: normalizedName.match(/^(.*)\((.*)\)\s*$/)![2].trim(),
+        }
+      : { hindi: normalizedName, english: normalizedName };
 
-  if (!normalizedNameEn && !normalizedNameHi) {
+  if (!normalizedName) {
     throw new Error('Inventory item name is required');
+  }
+
+  const duplicateNameChecks = normalizeInventoryNameVariants(normalizedName);
+  if (duplicateNameChecks.length > 0) {
+    const placeholders = duplicateNameChecks.map(() => '?').join(', ');
+    const duplicateQuery = `SELECT id FROM ${TABLE_INVENTORY_ITEMS} WHERE LOWER(TRIM(${COL_NAME_EN})) IN (${placeholders}) OR LOWER(TRIM(${COL_NAME_HI})) IN (${placeholders}) LIMIT 1;`;
+    const [duplicateResult] = await database.executeSql(duplicateQuery, [
+      ...duplicateNameChecks,
+      ...duplicateNameChecks,
+    ]);
+
+    const duplicateRows = (duplicateResult as any)?.rows;
+    if (duplicateRows?.length > 0) {
+      throw new Error(
+        `Inventory item "${payload.name.trim()}" already exists.`,
+      );
+    }
   }
 
   const createdAt = payload.updatedAt || new Date().toISOString();
@@ -816,29 +989,50 @@ export const createInventoryItem = async (payload: {
   try {
     let insertId: number | null = null;
 
-    await database.transaction(async (tx: any) => {
-      const [result] = await tx.executeSql(
-        `INSERT INTO ${TABLE_INVENTORY_ITEMS} (${COL_NAME_EN}, ${COL_NAME_HI}, ${COL_QUANTITY}, ${COL_UNIT}, ${COL_CATEGORY}, ${COL_PURCHASE_PRICE}, ${COL_SELLING_PRICE}, ${COL_MIN_STOCK_ALERT}, ${COL_TOTAL_SOLD}, ${COL_UPDATED_AT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-        [
-          normalizedNameEn,
-          normalizedNameHi,
-          payload.quantity ?? 0,
-          payload.unit || 'pcs',
-          payload.category || 'grocery',
-          payload.purchasePrice ?? null,
-          payload.sellingPrice ?? null,
-          payload.minStockAlert ?? null,
-          payload.totalSold ?? 0,
-          createdAt,
-        ],
+    await new Promise<void>((resolve, reject) => {
+      database.transaction(
+        (tx: any) => {
+          tx.executeSql(
+            `INSERT INTO ${TABLE_INVENTORY_ITEMS} (${COL_NAME_EN}, ${COL_NAME_HI}, ${COL_QUANTITY}, ${COL_UNIT}, ${COL_CATEGORY}, ${COL_PURCHASE_PRICE}, ${COL_SELLING_PRICE}, ${COL_MIN_STOCK_ALERT}, ${COL_TOTAL_SOLD}, ${COL_UPDATED_AT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              normalizedNameEn,
+              normalizedNameHi,
+              payload.quantity ?? 0,
+              payload.unit || 'pcs',
+              payload.category || 'grocery',
+              payload.purchasePrice ?? null,
+              payload.sellingPrice ?? null,
+              payload.minStockAlert ?? null,
+              payload.totalSold ?? 0,
+              createdAt,
+            ],
+            (_transaction: any, result: any) => {
+              insertId = result?.insertId ?? null;
+            },
+            (_transaction: any, error: any) => {
+              console.error(
+                '[createInventoryItem] SQLite insert error:',
+                error,
+              );
+              reject(error);
+              return false;
+            },
+          );
+        },
+        (error: any) => {
+          reject(error);
+        },
+        () => {
+          if (insertId === null || insertId === undefined) {
+            reject(new Error('Failed to insert inventory item'));
+            return;
+          }
+          resolve();
+        },
       );
-
-      insertId = (result as any)?.insertId;
-      if (insertId === undefined || insertId === null) {
-        throw new Error('Failed to insert inventory item');
-      }
     });
 
+    notifyDbChanged();
     return String(insertId);
   } catch (error) {
     console.error('[createInventoryItem] error:', error);
@@ -865,5 +1059,64 @@ export const getInventoryItems = async (): Promise<InventoryItemRecord[]> => {
   } catch (error) {
     console.error('[getInventoryItems] error:', error);
     return [];
+  }
+};
+
+export const sellInventoryItem = async ({
+  itemId,
+  qty,
+}: {
+  itemId: string;
+  qty: number;
+}): Promise<{ id: string; quantity: number; totalSold: number }> => {
+  if (!itemId) {
+    throw new Error('Item id is required');
+  }
+
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error('Sale quantity must be greater than zero');
+  }
+
+  const database = await getDb();
+
+  try {
+    const [currentResult] = await database.executeSql(
+      `SELECT ${COL_QUANTITY}, ${COL_TOTAL_SOLD} FROM ${TABLE_INVENTORY_ITEMS} WHERE ${COL_ID} = ?;`,
+      [itemId],
+    );
+
+    const row = (currentResult as any)?.rows?.item(0);
+    if (!row) {
+      throw new Error('Inventory item not found');
+    }
+
+    const currentQuantity = Number(row[COL_QUANTITY]) || 0;
+    const currentTotalSold = Number(row[COL_TOTAL_SOLD]) || 0;
+
+    if (currentQuantity < qty) {
+      throw new Error('Insufficient stock for this sale');
+    }
+
+    const nextQuantity = currentQuantity - qty;
+    const nextTotalSold = currentTotalSold + qty;
+    const updatedAt = new Date().toISOString();
+
+    await database.executeSql(
+      `UPDATE ${TABLE_INVENTORY_ITEMS}
+       SET ${COL_QUANTITY} = ?, ${COL_TOTAL_SOLD} = ?, ${COL_UPDATED_AT} = ?
+       WHERE ${COL_ID} = ?;`,
+      [nextQuantity, nextTotalSold, updatedAt, itemId],
+    );
+
+    notifyDbChanged();
+
+    return {
+      id: String(itemId),
+      quantity: nextQuantity,
+      totalSold: nextTotalSold,
+    };
+  } catch (error) {
+    console.error('[sellInventoryItem] error:', error);
+    throw error;
   }
 };

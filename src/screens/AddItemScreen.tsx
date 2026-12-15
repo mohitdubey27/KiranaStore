@@ -16,10 +16,16 @@ import Loader from '../components/Loader';
 import ValidationAlert from '../components/ValidationAlert';
 import { useNavigation } from '@react-navigation/native';
 import { useTranslation } from '../i18n/LanguageContext';
-import { kiranaStoreItemsBilingual } from '../data/kiranaStoreItemsBilingual';
+import {
+  kiranaStoreItemsBilingual,
+  splitBilingualDisplayName,
+} from '../data/kiranaStoreItemsBilingual';
 import { kiranaStoreBrandsBilingual } from '../data/kiranaStoreBrandsBilingual';
 import { isBrandApplicableForItem } from '../utils/brandApplicability';
-import { createInventoryItem } from '../services/sqlite/kiranaDb';
+import {
+  createInventoryItem,
+  getInventoryItems,
+} from '../services/sqlite/kiranaDb';
 
 const categoryKeys = ['grocery', 'beverages', 'snacks', 'household'] as const;
 
@@ -212,17 +218,48 @@ const AddItemScreen: React.FC = () => {
 
     const selectedDisplay =
       kiranaStoreItemsBilingual.find(item => item.id === selectedItemId)
-        ?.displayName || '';
-    const match = selectedDisplay.match(/^(.*)\((.*)\)\s*$/);
-    const nameHi = match?.[1]?.trim() || name;
-    const nameEn = match?.[2]?.trim() || name;
+        ?.displayName || name;
+    const { hindi: nameHi, english: nameEn } = splitBilingualDisplayName(
+      selectedDisplay || name,
+    );
+
+    const itemNameToSave = selectedDisplay || name.trim();
+    const normalizedNameForCheck = itemNameToSave.toLowerCase().trim();
+    const normalizedNameVariants = new Set<string>([normalizedNameForCheck]);
+    const match = itemNameToSave.match(/^(.*)\((.*)\)\s*$/);
+    if (match) {
+      normalizedNameVariants.add(match[1].trim().toLowerCase());
+      normalizedNameVariants.add(match[2].trim().toLowerCase());
+    }
 
     setIsSaving(true);
 
     try {
+      const inventoryItems = await getInventoryItems();
+      const isDuplicate = inventoryItems.some(item => {
+        const itemName = item.name.toLowerCase().trim();
+        const itemVariants = new Set<string>([itemName]);
+        const itemMatch = item.name.match(/^(.*)\((.*)\)\s*$/);
+        if (itemMatch) {
+          itemVariants.add(itemMatch[1].trim().toLowerCase());
+          itemVariants.add(itemMatch[2].trim().toLowerCase());
+        }
+
+        return Array.from(normalizedNameVariants).some(value =>
+          Array.from(itemVariants).includes(value),
+        );
+      });
+
+      if (isDuplicate) {
+        showValidationMessage(
+          `${itemNameToSave} is already added to inventory`,
+          'error',
+        );
+        return;
+      }
+
       await createInventoryItem({
-        nameEn: nameEn || name.trim(),
-        nameHi: nameHi || name.trim(),
+        name: itemNameToSave,
         quantity: normalizedInitialStock,
         unit,
         category: categoryKey,
@@ -234,7 +271,9 @@ const AddItemScreen: React.FC = () => {
       });
 
       showValidationMessage(
-        `${nameEn || nameHi} ${t('itemSaved') || 'saved successfully'}`,
+        `${selectedDisplay || nameHi || nameEn} ${
+          t('itemSaved') || 'saved successfully'
+        }`,
         'success',
       );
       resetForm();
@@ -266,6 +305,9 @@ const AddItemScreen: React.FC = () => {
           visible={!!validationMessage}
           message={validationMessage}
           type={validationType}
+          onClose={() => {
+            setValidationMessage('');
+          }}
         />
         <View style={styles.card}>
           <Text style={styles.label}>{t('itemName') || 'Item name'}</Text>
@@ -278,9 +320,9 @@ const AddItemScreen: React.FC = () => {
                   const display =
                     kiranaStoreItemsBilingual.find(i => i.id === itemId)
                       ?.displayName || '';
-                  const match = display.match(/^(.*)\((.*)\)\s*$/);
-                  const hi = match?.[1]?.trim() || '';
-                  const en = match?.[2]?.trim() || '';
+                  const { hindi: hi, english: en } = splitBilingualDisplayName(
+                    display || '',
+                  );
                   setSelectedItemId(itemId);
                   setBrandId('');
                   setName(language === 'hindi' ? hi : en);

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   View,
@@ -25,7 +25,11 @@ import { useTheme } from '../theme';
 import { useTranslation } from '../i18n/LanguageContext';
 import type { RootStackParamList } from '../types/navigation';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { inventoryItems } from '../data/inventoryItems';
+import {
+  getInventoryItems,
+  sellInventoryItem,
+  type InventoryItemRecord,
+} from '../services/sqlite';
 
 type BillLine = {
   lineId: string;
@@ -44,8 +48,19 @@ const CreateBillScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
 
   const [search, setSearch] = useState('');
-
+  const [inventoryItems, setInventoryItems] = useState<InventoryItemRecord[]>(
+    [],
+  );
   const [lines, setLines] = useState<BillLine[]>([]);
+
+  const loadInventoryItems = useCallback(async () => {
+    const items = await getInventoryItems();
+    setInventoryItems(items);
+  }, []);
+
+  useEffect(() => {
+    loadInventoryItems();
+  }, [loadInventoryItems]);
 
   const totals = useMemo(() => {
     const totalItems = lines.length;
@@ -62,7 +77,7 @@ const CreateBillScreen: React.FC = () => {
   };
 
   // Add line when coming from AddBillItemScreen
-  const handleAddBillItem = (
+  const handleAddBillItem = async (
     billItemDraft:
       | {
           itemId: string;
@@ -85,18 +100,39 @@ const CreateBillScreen: React.FC = () => {
 
     if (exists) return;
 
-    const nextLine: BillLine = {
-      lineId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      itemId,
-      itemNameHi: found.nameHi,
-      itemNameEn: found.nameEn,
-      qty,
-      unit,
-      pricePerUnit,
-      total: qty * pricePerUnit,
-    };
+    try {
+      const updatedItem = await sellInventoryItem({ itemId, qty });
 
-    setLines(prev => [...prev, nextLine]);
+      setInventoryItems(prev =>
+        prev.map(item =>
+          item.id === itemId
+            ? {
+                ...item,
+                quantity: updatedItem.quantity,
+                totalSold: updatedItem.totalSold,
+              }
+            : item,
+        ),
+      );
+
+      const nextLine: BillLine = {
+        lineId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        itemId,
+        itemNameHi: found.name,
+        itemNameEn: found.name,
+        qty,
+        unit,
+        pricePerUnit,
+        total: qty * pricePerUnit,
+      };
+
+      setLines(prev => [...prev, nextLine]);
+    } catch (error) {
+      console.error(
+        '[CreateBillScreen] Unable to deduct sold quantity:',
+        error,
+      );
+    }
   };
 
   const removeLine = (lineId: string) => {

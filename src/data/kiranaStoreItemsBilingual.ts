@@ -4,6 +4,18 @@ export type KiranaStoreItemBilingual = {
   displayName: string;
 };
 
+export const splitBilingualDisplayName = (displayName: string) => {
+  const match = displayName.match(/^(.*)\((.*)\)\s*$/);
+  if (!match) {
+    return { hindi: displayName.trim(), english: displayName.trim() };
+  }
+
+  return {
+    hindi: match[1].trim(),
+    english: match[2].trim(),
+  };
+};
+
 /**
  * Bilingual item list for Kirana Store.
  * displayName format: "चीनी (Sugar)"

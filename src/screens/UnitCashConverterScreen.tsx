@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,6 @@ import {
   type RouteProp,
 } from '@react-navigation/native';
 import type { RootStackParamList } from '../types/navigation';
-import { inventoryItems } from '../data/inventoryItems';
 import GetItemIcon from '../utils/getItemIcon';
 import {
   Preset,
@@ -25,15 +24,45 @@ import {
 } from '../constants/unitConverter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BackButton from '../components/BackButton';
+import {
+  getInventoryItems,
+  type InventoryItemRecord,
+} from '../services/sqlite';
+
+type InventoryItemConverter = InventoryItemRecord & {
+  pricePerUnit: number | null;
+  priceUnit: string;
+};
 
 const UnitCashConverterScreen: React.FC = () => {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'unitToCash' | 'cashToUnit'>('unitToCash');
-  const [selectedId, setSelectedId] = useState(inventoryItems[0]?.id || '');
+  const [items, setItems] = useState<InventoryItemConverter[]>([]);
+  const [selectedId, setSelectedId] = useState('');
   const [amount, setAmount] = useState(DEFAULT_AMOUNT);
+  const route = useRoute<RouteProp<RootStackParamList, 'UnitConverter'>>();
+
+  useEffect(() => {
+    const loadItems = async () => {
+      const records = await getInventoryItems();
+      const mapped: InventoryItemConverter[] = records.map(record => ({
+        ...record,
+        pricePerUnit: record.sellingPrice,
+        priceUnit: record.unit || '',
+      }));
+
+      setItems(mapped);
+      if (mapped.length > 0 && !selectedId) {
+        setSelectedId(route.params?.selectedId || mapped[0].id);
+      }
+    };
+
+    loadItems();
+  }, []);
+
   const selectedItem = useMemo(
-    () => inventoryItems.find(i => i.id === selectedId) || inventoryItems[0],
-    [selectedId],
+    () => items.find(i => i.id === selectedId) || items[0] || null,
+    [items, selectedId],
   );
 
   const unitOptions = useMemo(() => {
@@ -50,7 +79,6 @@ const UnitCashConverterScreen: React.FC = () => {
     setSelectedUnit(unitOptions[0]);
   }, [selectedItem]);
 
-  const route = useRoute<RouteProp<RootStackParamList, 'UnitConverter'>>();
   React.useEffect(() => {
     const sid = route.params?.selectedId as string | undefined;
     if (sid) setSelectedId(sid);
@@ -284,10 +312,10 @@ const UnitCashConverterScreen: React.FC = () => {
             }
           >
             <View style={styles.iconWrap}>
-              <GetItemIcon name={selectedItem?.nameEn || ''} />
+              <GetItemIcon name={selectedItem?.name || ''} />
             </View>
             <Text style={styles.selectText} numberOfLines={1}>
-              {selectedItem?.nameEn || selectedItem?.nameHi}
+              {selectedItem?.name || ''}
             </Text>
             <Text style={styles.selectArrow}>›</Text>
           </TouchableOpacity>

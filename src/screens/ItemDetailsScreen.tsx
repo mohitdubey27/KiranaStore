@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -13,19 +13,55 @@ import {
   type NavigationProp,
   type RouteProp,
 } from '@react-navigation/native';
-import { inventoryItems } from '../data/inventoryItems';
 import GetItemIcon from '../utils/getItemIcon';
 import { useTheme } from '../theme';
 import type { RootStackParamList } from '../types/navigation';
 import { useTranslation } from '../i18n/LanguageContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BackButton from '../components/BackButton';
+import {
+  getInventoryItems,
+  type InventoryItemRecord,
+} from '../services/sqlite';
+
+type InventoryItemDetail = InventoryItemRecord & {
+  pricePerUnit: number | null;
+  priceUnit: string;
+};
 
 const ItemDetailsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const { t } = useTranslation();
   const route = useRoute<RouteProp<RootStackParamList, 'ProductDetail'>>();
-  const item = inventoryItems.find(i => i.id === route.params.productId);
+  const [item, setItem] = useState<InventoryItemDetail | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadItem = async () => {
+      const records = await getInventoryItems();
+      if (!active) return;
+
+      const found = records.find(
+        record => record.id === route.params.productId,
+      );
+      setItem(
+        found
+          ? {
+              ...found,
+              pricePerUnit: found.sellingPrice,
+              priceUnit: found.unit || '',
+            }
+          : null,
+      );
+    };
+
+    loadItem();
+
+    return () => {
+      active = false;
+    };
+  }, [route.params.productId]);
 
   const theme = useTheme();
 
@@ -241,16 +277,14 @@ const ItemDetailsScreen: React.FC = () => {
         <View style={styles.detailCard}>
           <View style={styles.detailHeaderRow}>
             <View style={styles.avatarWrap}>
-              <GetItemIcon name={item.nameEn} />
+              <GetItemIcon name={item.name} />
             </View>
             <View style={styles.detailTitleWrap}>
-              <Text style={styles.itemTitle}>
-                {item.nameHi} ({item.nameEn})
-              </Text>
+              <Text style={styles.itemTitle}>{item.name}</Text>
               <Text style={styles.categoryText}>{item.category}</Text>
             </View>
             <View style={styles.priceBadge}>
-              <Text style={styles.priceMain}>₹{item.sellingPrice}</Text>
+              <Text style={styles.priceMain}>₹{item.sellingPrice ?? 0}</Text>
               <Text style={styles.priceSub}>/ {item.priceUnit}</Text>
             </View>
           </View>
@@ -279,13 +313,13 @@ const ItemDetailsScreen: React.FC = () => {
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>{t('purchasePrice')}</Text>
             <Text style={styles.infoValue}>
-              ₹{item.purchasePrice} / {item.priceUnit}
+              ₹{item.purchasePrice ?? 0} / {item.priceUnit}
             </Text>
           </View>
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>{t('sellingPrice')}</Text>
             <Text style={styles.infoValue}>
-              ₹{item.sellingPrice} / {item.priceUnit}
+              ₹{item.sellingPrice ?? 0} / {item.priceUnit}
             </Text>
           </View>
           <View style={styles.infoRow}>
